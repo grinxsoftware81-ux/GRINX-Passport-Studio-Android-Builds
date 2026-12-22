@@ -1,0 +1,85 @@
+
+name: GRINX Passport Studio Android Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout approved source branch
+        uses: actions/checkout@v4
+        with:
+          repository: grinxsoftwares-droid/GRINX-Passport-Studio-Android-MIGRATION
+          ref: fix/android-background-change-stage4-integration
+          token: ${{ secrets.SOURCE_REPO_TOKEN }}
+          fetch-depth: 1
+
+      - name: Record source commit
+        run: |
+          echo "SOURCE_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "Source commit: $(git rev-parse HEAD)"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install ONNX
+        run: python -m pip install onnx==1.17.0
+
+      - name: Generate ONNX smoke model
+        run: python tools/create_ort_smoke_model.py
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+
+      - name: Run unit tests and build APKs
+        run: |
+          gradle --no-daemon --no-build-cache \
+            testDebugUnitTest \
+            assembleDebugAndroidTest \
+            assembleDebug
+
+      - name: Verify APK outputs
+        run: |
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          test -s app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+
+          echo "## Build verification" >> "$GITHUB_STEP_SUMMARY"
+          echo "Source commit: $SOURCE_COMMIT" >> "$GITHUB_STEP_SUMMARY"
+          echo "Unit tests and APK build completed." >> "$GITHUB_STEP_SUMMARY"
+
+          sha256sum \
+            app/build/outputs/apk/debug/app-debug.apk \
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk \
+            | tee apk-sha256.txt
+
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat apk-sha256.txt >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Android APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: GRINX-Passport-Studio-Android-Build
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            apk-sha256.txt
+          retention-days: 3
+          if-no-files-found: error
